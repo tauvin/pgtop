@@ -283,21 +283,29 @@ TUI показывает реальные бэкенды Postgres в реаль�
 
 ### Задачи
 
-- [ ] `~/.config/pgtop/config.toml` с профилями подключений
-- [ ] `pgtop prod` подхватывает DSN, `read_only`, цвета, интервалы из профиля
-- [ ] Парсинг через serde + toml, fallback по приоритетам: CLI flags > env vars > config file > defaults
-- [ ] Реализация через `figment`
-- [ ] Флаг `--read-only` форсит запрет действий даже при `--allow-actions` (для prod-профилей выставлено всегда)
-- [ ] Цветовая тема: dark/light, переключение через конфиг
-- [ ] tracing пишет в `~/.local/state/pgtop/pgtop.log` (stdout-то занят TUI)
-- [ ] Уровень логирования через `RUST_LOG` (стандарт для tracing-subscriber)
+- [x] `~/.config/pgtop/config.toml` с профилями подключений
+- [x] `pgtop prod` подхватывает DSN, `read_only`, цвета, интервалы из профиля
+- [x] Парсинг через serde + toml, fallback по приоритетам: CLI flags > env vars > config file > defaults
+- [x] Реализация через `figment`
+- [x] Флаг `--read-only` форсит запрет действий даже при `--allow-actions` (для prod-профилей выставлено всегда)
+- [x] Цветовая тема: dark/light, переключение через конфиг
+- [x] tracing пишет в `~/.local/state/pgtop/pgtop.log` (stdout-то занят TUI)
+- [x] Уровень логирования через `RUST_LOG` (стандарт для tracing-subscriber)
 
 ### Чему учусь
 
-- Конфигурация приложения по уровням приоритета
-- `figment` как замена ручному merge-у
-- XDG Base Directory спецификация
-- Логирование в TUI-приложении (stdout недоступен, всё в файл)
+- **Layered config через figment + ручной layering.** figment отлично грузит TOML с line:column-ошибками; для env-CLI-overrides на nested-структурах (HashMap profiles) проще ручной layering в `Resolved::from_layers`. Гибрид: figment даёт структурированный parse, ручная логика — приоритеты и fallback'и.
+- **`#[serde(default)]` для дружелюбности конфига.** Без него отсутствие секции `[profiles]` или поля `read_only = false` = parse error. С ним пустой / минимальный конфиг работает. Стандарт для optional-полей в YAML/TOML-конфигах.
+- **Resolved struct vs Config struct.** Config — что лежит в файле (Option-fields, defaults). Resolved — финальные runtime-значения после layering'а. Чистая функция `from_layers(config, cli...) -> Resolved` тестируема, стейтлесс. Cleaner, чем Config с set-методами и Option'ами на каждом use-site.
+- **`Profile::read_only = true` как «sticky off» seal.** OR двух источников (`cli_read_only || profile.read_only`); CLI не может «снять» read_only с профиля. Анти-fool: запустил `pgtop prod --allow-actions` по привычке — actions всё равно выключены, потому что профиль так настроен.
+- **`dirs::state_dir()` cross-platform asymmetry.** XDG state — Linux-only стандарт, macOS/Windows возвращают `None`. Fallback chain `state_dir → data_local_dir → home_dir/.local/state → cwd` через `Option::or_else` — функциональный pattern lazy-cascading'а. Бонус: `PGTOP_LOG_DIR` env override для CI/контейнеров.
+- **`RUST_LOG` через `EnvFilter::try_from_default_env`** работает «бесплатно» — никакой кастомной парсинг-логики не нужно. `RUST_LOG=audit=info,pgtop=debug` фильтрует target'ы независимо.
+- **Theme as Copy struct.** Семантические цвета (success/warning/danger/muted) в одной маленькой структуре с `Copy`. Pass by value в render-функции — cheap, никакой Arc-семантики. `Theme::dark()` и `Theme::light()` — `const fn` constructors, оптимально.
+- **«Light theme» minimum viable.** ANSI Red/Green/Yellow одинаково смотрятся на любом фоне (terminal сам рендерит). Реальная разница — `muted` (DarkGray vs Gray). Не стоит изобретать дюжину разных оттенков, когда terminal уже разруливает 80% задачи.
+- **Configurable intervals через resolved-passing.** Добавить `poll_interval: Duration` параметр в каждый `run_*_collector`, удалить `const POLL_INTERVAL`. main.rs передаёт `resolved.intervals.activity` etc. при `tokio::spawn`. Никакого глобального состояния, легко тестируется.
+- **CLI positional + flags вместе.** clap legkо позволяет `pgtop [PROFILE] [--flags]`: profile — `Option<String>` без `#[arg]`-атрибутов, флаги — с `#[arg(long)]`. Если профиль указан но не найден в конфиге — error с `available: [...]` listing'ом, classical UX-pattern.
+- **Title-bar как mode-indicator.** ` pgtop · prod · RO — Activity (45 backends) ` — компактная строка, в которой видны: имя профиля (если активен), read-only индикатор (sticky-off для actions), таб + counter. UX: пользователь видит «где я» и «что мне можно» в одном месте. Особенно полезно когда несколько pgtop-сессий открыты в разных терминалах под разные профили.
+- **`config.example.toml` рядом с `Cargo.toml`.** Конкретный документ-tutorial, который пользователь копирует в `~/.config/pgtop/config.toml` и редактирует. Inline комментарии в TOML — лучшая документация конфига; README может ссылаться на этот файл.
 
 ### Деливерабл
 
